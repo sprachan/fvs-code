@@ -39,7 +39,7 @@ fia_stands <- tbl(conn, 'FVS_StandInit') |>
   select(STAND_ID, INV_YEAR, LATITUDE, LONGITUDE, LOCATION, ECOREGION, AGE,
          ASPECT, SLOPE, ELEVFT, MAX_SDI_FIA, STDORGCD, PID, CID, EMAP_HEX,PV_CODE,
          PV_FIA_HABTYPCD1, dominant_sp, matched_by, OWNCD, CONDPROP_UNADJ, BRK_DBH,
-         NUM_PLOTS, PROP_BASIS) |>
+         NUM_PLOTS, PROP_BASIS, FOREST_TYPE_FIA, PHYSIO_REGION) |>
   collect() |>
   group_by(CID) |>
   arrange(INV_YEAR) |>

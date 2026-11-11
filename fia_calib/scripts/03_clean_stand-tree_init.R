@@ -258,7 +258,7 @@ fvs_stand_init_filt <- fvs_stand_init |>
          N_MEAS_COND > 1) |>
   # drop columns that won't be processed by FVS; use translated habitat codes
   select(-ADDFILES, -COMPARTMENT, -CREATED_DATE, -DATUM, -ELEVATION, 
-         -FOREST_TYPE, -FOREST_TYPE_FIA, -FVSKEYWORDS, -GIS_LINK, -GROUPS,
+         -FOREST_TYPE, -FVSKEYWORDS, -GIS_LINK, -GROUPS,
          -INVYR, -MAX_SDI, -MODEL_TYPE, -MODIFIED_DATE, -PHOTO_CODE,
          -PHOTO_REF, -VERSION) |>
   # want FVS to use the translated habitat codes, which are in "HABCODE"
