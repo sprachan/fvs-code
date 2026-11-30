@@ -66,6 +66,7 @@ train_data <- readRDS(file.path('data', 'sim_outputs', 'all_IE_uncalib_err.RDS')
   left_join(ecosections) 
 
 # Encoding for categorical variables -------------------------------------------
+# Smooth Mean
 enc_CIDs <- train_data |>
   group_by(PV_CODE, LOCATION) |>
   slice_sample(prop = 0.14) |>
@@ -73,44 +74,61 @@ enc_CIDs <- train_data |>
 
 m <- 4 # smoothing parameter 
 
-
 global_mean <- mean(enc_CIDs$ldds_err)
 
-loc_enc <- enc_CIDs |>
+loc_sm <- enc_CIDs |>
   select(LOCATION, ldds_err) |>
   group_by(LOCATION) |>
   summarize(local_mean = mean(ldds_err),
             n_loc = n()) |>
-  mutate(location_enc = (local_mean*n_loc+global_mean*m)/(n_loc+m)) |>
-  select(LOCATION, location_enc)
+  mutate(location_sm = (local_mean*n_loc+global_mean*m)/(n_loc+m)) |>
+  select(LOCATION, location_sm)
 
-pv_enc <- enc_CIDs |>
+pv_sm <- enc_CIDs |>
   select(PV_CODE, ldds_err) |>
   group_by(PV_CODE) |>
   summarize(local_mean = mean(ldds_err),
             n_pv = n()) |>
-  mutate(pv_enc = (local_mean*n_pv+global_mean*m)/(n_pv+m)) |>
-  select(PV_CODE, pv_enc)
-  
+  mutate(pv_sm = (local_mean*n_pv+global_mean*m)/(n_pv+m)) |>
+  select(PV_CODE, pv_sm)
 
+# Ordered factor
+loc_summ <- train_data |>
+  select(ldds_err, LOCATION) |>
+  summarize(mean = mean(ldds_err, na.rm = TRUE), .by = LOCATION) |>
+  arrange(desc(mean))
+
+pv_summ <- train_data |>
+  select(ldds_err, PV_CODE) |>
+  summarize(mean = mean(ldds_err, na.rm = TRUE), .by = PV_CODE) |>
+  arrange(desc(mean))
 # Put together RF dataframe ----------------------------------------------------
 rf_data <- train_data |>
   filter(!CID %in% enc_CIDs$CID) |>
-  left_join(loc_enc) |>
-  left_join(pv_enc) |>
+  left_join(loc_sm) |>
+  left_join(pv_sm) |>
   mutate(forest_type_grp_fac = factor(forest_type_grp),
          pv_num = as.numeric(PV_CODE),
-         rel_elev = (ELEVFT-min_elev)/(max_elev-min_elev))
+         rel_elev = (ELEVFT-min_elev)/(max_elev-min_elev),
+         location_of = factor(LOCATION, levels = loc_summ$LOCATION, ordered = TRUE),
+         pv_of = factor(PV_CODE, levels = pv_summ$PV_CODE, ordered = TRUE))
 
 v5_vars <- c('ldds_err',
              'ecosection', 
              'common_name', 
-             'pv_enc', 'location_enc', 
+             'pv_sm', 'location_sm', 
              'sasp', 'casp', 'ELEVFT')
+
+v5.0_vars <- c('ldds_err',
+             'ecosection', 
+             'common_name', 
+             'pv_of', 'location_of', 
+             'sasp', 'casp', 'ELEVFT')
+
 v6_vars <- c('ldds_err',
              'ecosection_numeric', 'PHYSIO_REGION',  
              'common_name',
-             'location_enc', 'pv_enc',
+             'location_sm', 'pv_sm',
              'sasp', 'casp', 'SLOPE', 'ELEVFT', 
              'mountainous', 'maritime_influence', 'climate_temp', 'summer_hot',
              'winter_cold', 'winter_precip', 'spring_precip', 'summer_precip',
@@ -119,7 +137,7 @@ v6_vars <- c('ldds_err',
 v7_vars <- c('ldds_err',
              'PHYSIO_REGION',  
              'common_name',
-             'location_enc', 'pv_enc',
+             'location_sm', 'pv_sm',
              'sasp', 'casp', 'SLOPE', 'ELEVFT', 
              'mountainous', 'maritime_influence', 'climate_temp', 'summer_hot',
              'winter_cold', 'winter_precip', 'spring_precip', 'summer_precip',
@@ -128,13 +146,14 @@ v7_vars <- c('ldds_err',
 v8.1_vars <- c('ldds_err',
                'ecosection_numeric', 'PHYSIO_REGION', 'forest_type_grp_fac',
                'common_name',
-               'location_enc', 'pv_enc', 'fs_region',
+               'location_sm', 'pv_sm', 'fs_region',
                'sasp', 'casp', 'SLOPE', 'ELEVFT')
 
-mtries <- list(v5 = 2, v6 = 5, v7 = 5, v8.1 = 3)
-ntrees <- list(v5 = 1000, v6 = 2500, v7 = 2500, v8.1 = 2500)
-vars <- list(v5 = v5_vars, v6 = v6_vars, v7 = v7_vars, v8.1 = v8.1_vars)
+mtries <- list(v5 = 2, v5.0 = 2, v6 = 5, v7 = 5, v8.1 = 3)
+ntrees <- list(v5 = 1000, v5.0 = 1000, v6 = 2500, v7 = 2500, v8.1 = 2500)
+vars <- list(v5 = v5_vars, v5.0 = v5.0_vars, v6 = v6_vars, v7 = v7_vars, v8.1 = v8.1_vars)
 rm(tree_data, train_CIDs, train_data, ecosections)
+saveRDS(rf_data, file.path('data', 'rf_train_data.RDS'))
 # Tune mtry and min node size using grid search ----
 # mod_rec <- recipes::recipe(ldds_err ~ ., data = rf_data)
 # 
@@ -186,7 +205,8 @@ for(i in seq_along(names(mtries))){
                    num.trees = ntrees[[curr_version]],
                    mtry = mtries[[curr_version]],
                    importance = 'impurity',
-                   respect.unordered.factors = 'partition')
+                   respect.unordered.factors = 'partition',
+                   keep.inbag = TRUE)
   saveRDS(err_rf, file = file.path('model_outputs', vname))
   rm(err_rf, dat)
   cat('Finished ', curr_version, '\n')
