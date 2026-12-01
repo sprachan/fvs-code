@@ -35,6 +35,45 @@
 # ==============================================================================
 library(dplyr)
 library(ggplot2)
+
+# Functions ----
+get_dom_sp <- function(sci_name){
+  sci <- tolower(sci_name)
+  ifelse(sci == 'undefined', NA, 
+         ifelse(substr(sci, 1, 5) == 'PICEA', 
+                'PICEA', 
+                substr(sci_name, 1, 4)))
+}
+
+clean_ie <- function(df){
+  df |> dplyr::mutate(HABTYPCD = as.character(HABTYPCD),
+                      IE_COMMON_NAME = tolower(IE_COMMON_NAME),
+                      SCIENTIFIC_NAME = sub(' ', '', SCIENTIFIC_NAME))
+}
+
+fix_ie_sci <- function(fia_sci){
+  key <- c('PSME/PSSPS' = 'PSME/AGSP', 'PIPO/PSSPS' = 'PIPO/AGSP', 
+           'ABLA/LUGLH' = 'ABLA/LUHI', 'ABLA/ALVIS' = 'ABLA/ALSI')
+  to_check <- substr(sub('EQAR', 'EQUI', fia_sci), 1, 10)
+  case_when(to_check %in% names(key) ~ unname(key[to_check]),
+            grepl('ABLA-PIAL/VASC', to_check, ignore.case = TRUE) ~ to_check, 
+            grepl('-.*/', to_check) ~ NA,
+            to_check == 'PSME/CELE3/CAGE2'|to_check == 'PSME/2SHRUB' ~ 'PSME',
+            length(to_check) == 4 ~ to_check,
+            .default = substr(to_check, 1, 9))
+}
+
+get_hab_series <- function(fia_sci, abbr_ie){
+  case_when(grepl('-.*/', fia_sci) ~ NA,
+            substr(abbr_ie, 1, 4) == 'ABGR' ~ 500,
+            substr(abbr_ie, 1, 4) == 'PSME' ~ 260,
+            substr(abbr_ie, 1, 5) == 'PICEA' ~ 420,
+            substr(abbr_ie, 1, 5) == 'PIEN/' ~ 410,
+            abbr_ie == 'PIEN' ~ 400,
+            substr(abbr_ie, 1, 5) == 'PICO/' ~ 900,
+            substr(abbr_ie, 1, 4) == 'PIPO' ~ 100)
+}
+
 # Get FVS-ready "stand" (condition) and tree data ----
 fia_conds <- readRDS(file.path('data', 'fia_condspat_filt.RDS')) |>
   select(-STATECD, -UNITCD, -COUNTYCD, -KINDCD, -INTENSITY, -STDORGCD, -x, -y, -epsg)
@@ -81,14 +120,12 @@ ref_habtypes <- dplyr::tbl(conn, 'REF_HABTYP_DESCRIPTION') |>
   mutate(PLANT_ASSOC = is.na(as.integer(HABTYPCD)),
          habtyp_int = as.integer(HABTYPCD),
          habtyp_series = ifelse(habtyp_int >= 100&habtyp_int<1000,
-                                paste0(substr(habtyp_int, 1, 2), 0),
+                                habtyp_int-habtyp_int%%10, # subtracts ones place
                                 habtyp_int),
          COMMON_NAME = tolower(COMMON_NAME),
          # some common names have trailing parens like (blue mountains)
          common_no_parens = gsub("\\s*\\([^)]*\\)\\s*$", "", COMMON_NAME),
-         dominant_sp = case_when(tolower(SCIENTIFIC_NAME) == 'undefined' ~ NA,
-                                 substr(SCIENTIFIC_NAME, 1, 5) == 'PICEA' ~ 'PICEA',
-                                 .default = substr(SCIENTIFIC_NAME, 1, 4))) |>
+         dominant_sp = get_dom_sp(SCIENTIFIC_NAME)) |>
   filter(SCIENTIFIC_NAME != '?')
 DBI::dbDisconnect(conn)
 
@@ -104,22 +141,20 @@ ie_habtypes <- read.csv(file.path('raw_data', 'ie_habtypes.csv')) |>
          SCIENTIFIC_NAME = Abbreviation,
          IE_COMMON_NAME = Habitat.Type.Name,
          IE_HABTYP = Original.Habitat.Type)|>
-  mutate(HABTYPCD = as.character(HABTYPCD),
-         IE_COMMON_NAME = tolower(IE_COMMON_NAME),
-         SCIENTIFIC_NAME = sub(' ', '', SCIENTIFIC_NAME))
+  clean_ie()
+
 ie_pas <- read.csv(file.path('raw_data', 'ie_plantassocs.csv')) |>
   rename(PA_CD = Code,
          SCIENTIFIC_NAME = Plant.Association.Abbreviation,
          IE_COMMON_NAME = Description,
          HABTYPCD = Mapped.Habitat.Type) |>
-  mutate(IE_COMMON_NAME = tolower(IE_COMMON_NAME),
-         SCIENTIFIC_NAME = sub(' ', '', SCIENTIFIC_NAME),
-         HABTYPCD = as.character(HABTYPCD)) |>
+  clean_ie() |>
   select(-Plant.Assoc.FVS.Seq.Number)
+
 ie_all <- ie_pas |>
   select(PA_CD, HABTYPCD) |>
-  left_join(ie_habtypes) |>
-  bind_rows(ie_habtypes) |>
+  left_join(ie_habtypes) |> # if any habitat type codes match, bring over
+  bind_rows(ie_habtypes) |> # and append ie habtypes as well
   # need to have a column that has habitat type regardless of if it's a PA
   #> code or a PV code.
   mutate(gen_cd = ifelse(is.na(PA_CD), HABTYPCD, PA_CD),
@@ -127,42 +162,27 @@ ie_all <- ie_pas |>
                                  SCIENTIFIC_NAME == 'Other' ~ 'Other',
                                  .default = substr(SCIENTIFIC_NAME, 1, 4)))
 
-ggplot(ie_all)+
-  geom_bar(aes(x = dominant_sp))
-
 ## Find matching habitat types ----
 # match all PV/PV Ref combos in the FIA data
-fia_hab_ref <- fvs_stand_init |>
-  select(PV_FIA_HABTYPCD1, PV_REF_CODE) |>
-  filter(!is.na(PV_REF_CODE)) |>
-  mutate(PV_REF_CODE = as.character(PV_REF_CODE))|>
-  distinct() |>
-  # there's one row that has both codes undefined which is useless to us
-  filter(!(is.na(PV_REF_CODE)&is.na(PV_FIA_HABTYPCD1))) |>
-  left_join(ref_habtypes, by = join_by(PV_FIA_HABTYPCD1 == HABTYPCD,
-                                       PV_REF_CODE == PUB_CD)) |>
-  mutate(ie_recognized = case_when(PLANT_ASSOC == FALSE ~ habtyp_series %in% ie_habtypes$HABTYPCD,
-                                   PLANT_ASSOC == TRUE ~ PV_FIA_HABTYPCD1 %in% ie_pas$PA_CD))
-ggplot(fia_hab_ref)+
-  geom_bar(aes(x = dominant_sp, fill = ie_recognized))+
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+pv_matches <- fvs_stand_init |>
+  distinct(PV_FIA_HABTYPCD1, PV_REF_CODE) |>
+  filter(!is.na(PV_FIA_HABTYPCD1)|!is.na(PV_REF_CODE)) |>
+  mutate(PV_REF_CODE = as.character(PV_REF_CODE))
 
-# match all PV-only codes
-fia_hab_noref <- fvs_stand_init |>
-  select(PV_FIA_HABTYPCD1, PV_REF_CODE) |>
+fia_hab_ref <- pv_matches |>
+  filter(!is.na(PV_REF_CODE)) |>
+  distinct() |>
+  # associate these with info from the FIA reference table
+  left_join(ref_habtypes, by = join_by(PV_FIA_HABTYPCD1 == HABTYPCD,
+                                       PV_REF_CODE == PUB_CD)) 
+fia_hab_noref <- pv_matches |>
   filter(is.na(PV_REF_CODE)) |>
   distinct() |>
-  # there's one row that has both codes undefined which is useless to us
-  filter(!(is.na(PV_REF_CODE)&is.na(PV_FIA_HABTYPCD1))) |>
-  left_join(ref_habtypes_nopub, by = join_by(PV_FIA_HABTYPCD1 == HABTYPCD)) |>
-  mutate(ie_recognized = case_when(PLANT_ASSOC == FALSE ~ habtyp_series %in% ie_habtypes$HABTYPCD,
-                                   PLANT_ASSOC == TRUE ~ PV_FIA_HABTYPCD1 %in% ie_pas$PA_CD),
-         PV_REF_CODE = as.character(NA))
-ggplot(fia_hab_noref)+
-  geom_bar(aes(x = dominant_sp, fill = ie_recognized))+
-  theme(axis.text.x = element_text(angle = 45, hjust = 1))
-fia_hab <- bind_rows(fia_hab_ref, fia_hab_noref)
+  left_join(ref_habtypes_nopub, by = join_by(PV_FIA_HABTYPCD1 == HABTYPCD))
 
+fia_hab <- bind_rows(fia_hab_ref, fia_hab_noref) |>
+  mutate(ie_recognized = case_when(PLANT_ASSOC == FALSE ~ habtyp_series %in% ie_habtypes$HABTYPCD,
+                                   PLANT_ASSOC == TRUE ~ PV_FIA_HABTYPCD1 %in% ie_pas$PA_CD))
 ggplot(fia_hab)+
   geom_bar(aes(x = dominant_sp, fill = ie_recognized))+
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
@@ -171,69 +191,36 @@ ggplot(fia_hab)+
 #> ie., left-most column in variant overview tables 11.1.1 and 11.1.2
 code_match <- fia_hab |>
   filter(ie_recognized) |>
-  # use the rounded habitat type instead of phase because that's what's in 11.1.1
   mutate(join_key = ifelse(PLANT_ASSOC, PV_FIA_HABTYPCD1, habtyp_series)) |>
-  left_join(ie_all[c('gen_cd', 'IE_HABTYP')], by = join_by(join_key == gen_cd)) |>
-  # because some PA codes aren't recognized, fill in with the matching numeric
-  #> code
-  mutate(HABCODE = ifelse(PLANT_ASSOC, IE_HABTYP, PV_FIA_HABTYPCD1),
-         matched_by = 'code')
+  left_join(ie_all[c('gen_cd', 'HABTYPCD', 'IE_HABTYP')], by = join_by(join_key == gen_cd)) |>
+  mutate(clean_code = ifelse(PLANT_ASSOC, IE_HABTYP, PV_FIA_HABTYPCD1), # makes sure that PA codes are recognized when appropriate
+         matched_by = 'code',
+         abbr_ie = fix_ie_sci(SCIENTIFIC_NAME))
 
 # otherwise, attempt to match by scientific name/abbreviation
 abb_match <- fia_hab |>
   filter(!ie_recognized|is.na(ie_recognized), !is.na(SCIENTIFIC_NAME)) |>
-  select(PV_FIA_HABTYPCD1, PV_REF_CODE, SCIENTIFIC_NAME,
-         common_no_parens) |>
-  # some sci names in FIA don't quite match FVS-IE sci names:
-  mutate(abbr_ie = case_when(substr(SCIENTIFIC_NAME, 1, 10) == 'PSME/PSSPS' ~ 'PSME/AGSP',
-                             substr(SCIENTIFIC_NAME, 1, 10) == 'PIPO/PSSPS' ~ 'PIPO/AGSP',
-                             substr(SCIENTIFIC_NAME, 1, 10) == 'ABLA/LUGLH' ~ 'ABLA/LUHI',
-                             substr(SCIENTIFIC_NAME, 1, 10) == 'ABLA/ALVIS' ~ 'ABLA/ALSI',
-                             grepl('-.*/', SCIENTIFIC_NAME) ~ NA,
-                             .default = substr(SCIENTIFIC_NAME, 1, 9))) |>
-  # there are two diff ABLA series and I can't tell which this is supposed to be
-  #> from FIA database alone
-  filter(SCIENTIFIC_NAME != 'ABLA') |> 
+  select(PV_FIA_HABTYPCD1, PV_REF_CODE, SCIENTIFIC_NAME, common_no_parens) |>
+  mutate(abbr_ie = fix_ie_sci(toupper(SCIENTIFIC_NAME))) |>
+  filter(SCIENTIFIC_NAME != 'ABLA') |> # ABLA series are indistinguishable from FIA info
   left_join(ie_habtypes, by = join_by(abbr_ie == SCIENTIFIC_NAME)) |>
-  # assign series if the dominant tree is listed as a series in 11.1.1
-  mutate(FILLED_IE_HABTYP = case_when(grepl('-.*/', SCIENTIFIC_NAME) ~ NA,
-                                      is.na(IE_HABTYP) & substr(abbr_ie, 1, 4) == 'ABGR' ~ 500,
-                                      is.na(IE_HABTYP) & substr(abbr_ie, 1, 4) == 'PSME' ~ 260,
-                                      is.na(IE_HABTYP) & substr(abbr_ie, 1, 5) == 'PICEA' ~ 420,
-                                      is.na(IE_HABTYP) & substr(abbr_ie, 1, 5) == 'PIEN/' ~ 410,
-                                      is.na(IE_HABTYP) & abbr_ie == 'PIEN' ~ 400,
-                                      is.na(IE_HABTYP) & substr(abbr_ie, 1, 5) == 'PICO/' ~ 900,
-                                      is.na(IE_HABTYP) & substr(abbr_ie, 1, 4) == 'PIPO' ~ 100,
-                                      .default = IE_HABTYP),
-         # retain original habitat type code unless it needed to be a series
-         HABCODE = ifelse(is.na(HABTYPCD), FILLED_IE_HABTYP, HABTYPCD)) |>
-  # don't need to keep rows that have no IE habitat translation
-  filter(!is.na(FILLED_IE_HABTYP)) |>
-  mutate(matched_by = 'abbreviation')
+  mutate(clean_code = ifelse(is.na(IE_HABTYP), 
+                             get_hab_series(SCIENTIFIC_NAME, abbr_ie),
+                             IE_HABTYP)) |>
+  filter(!is.na(clean_code)) |>
+  mutate(matched_by = 'abbreviation',
+         clean_code = as.character(clean_code))
 
 hab_key <- bind_rows(code_match, abb_match) |>
-  mutate(SCIENTIFIC_NAME = sub('EQAR', 'EQUI', SCIENTIFIC_NAME)) |>
-  mutate(abbr_ie = case_when(substr(SCIENTIFIC_NAME, 1, 10) == 'PSME/PSSPS' ~ 'PSME/AGSP',
-                             substr(SCIENTIFIC_NAME, 1, 10) == 'PIPO/PSSPS' ~ 'PIPO/AGSP',
-                             substr(SCIENTIFIC_NAME, 1, 10) == 'ABLA/LUGLH' ~ 'ABLA/LUHI',
-                             substr(SCIENTIFIC_NAME, 1, 10) == 'ABLA/ALVIS' ~ 'ABLA/ALSI',
-                             grepl('ABLA-PIAL/VASC', SCIENTIFIC_NAME, ignore.case = TRUE) ~ SCIENTIFIC_NAME, 
-                             grepl('-.*/', SCIENTIFIC_NAME) ~ NA,
-                             SCIENTIFIC_NAME == 'PSME/CELE3/CAGE2'|SCIENTIFIC_NAME == 'PSME/2SHRUB' ~ 'PSME',
-                             length(SCIENTIFIC_NAME) == 4 ~ SCIENTIFIC_NAME,
-                             .default = substr(SCIENTIFIC_NAME, 1, 9))) |>
-  select(PV_FIA_HABTYPCD1, PV_REF_CODE, HABCODE, dominant_sp, abbr_ie, matched_by) |>
   mutate(dominant_sp = ifelse(is.na(dominant_sp), substr(abbr_ie, 1, 4), dominant_sp)) |>
+  select(PV_FIA_HABTYPCD1, PV_REF_CODE, dominant_sp, IE_HABTYP, clean_code, matched_by) |>
   distinct()
 
 # Filter stands ----
 fia_has_hab <- fvs_stand_init |>
   select(PID, CID, STATE, PV_FIA_HABTYPCD1, PV_REF_CODE, LOCATION, INV_YEAR) |>
-  group_by(CID) |>
   mutate(PV_REF_CODE = as.character(PV_REF_CODE)) |>
-  # only need the first appearance of each
-  slice_head(n = 1) |>
-  ungroup() |>
+  slice_head(n = 1, by = CID) |>
   left_join(hab_key)
 
 ggplot(fia_has_hab)+
@@ -251,9 +238,9 @@ fvs_stand_init_filt <- fvs_stand_init |>
          N_MEAS_COND = n(),
          REM_CD_COND = row_number()) |>
   ungroup() |>
-  left_join(fia_has_hab[c('CID', 'HABCODE', 'dominant_sp', 'matched_by', 'abbr_ie')]) |>
+  left_join(fia_has_hab[c('CID', 'clean_code', 'IE_HABTYP', 'dominant_sp', 'matched_by')]) |>
   filter(# omit stands with non-translatable habitat types
-         !is.na(HABCODE),
+         !is.na(clean_code),
          # only want stands that have been remeasured
          N_MEAS_COND > 1) |>
   # drop columns that won't be processed by FVS; use translated habitat codes
@@ -262,7 +249,7 @@ fvs_stand_init_filt <- fvs_stand_init |>
          -INVYR, -MAX_SDI, -MODEL_TYPE, -MODIFIED_DATE, -PHOTO_CODE,
          -PHOTO_REF, -VERSION) |>
   # want FVS to use the translated habitat codes, which are in "HABCODE"
-  rename(FIA_PV_REF = PV_REF_CODE, FIA_PV = PV_CODE, PV_CODE = HABCODE) |>
+  rename(FIA_PV_REF = PV_REF_CODE, FIA_PV = PV_CODE, PV_CODE = clean_code) |>
   mutate(STAND_ID = CID)
 stopifnot(nrow(fvs_stand_init_filt) == length(unique(fvs_stand_init_filt$STAND_CN)))
 
