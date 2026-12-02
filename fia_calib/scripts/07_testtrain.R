@@ -124,7 +124,11 @@ ggplot(train)+geom_sf(aes(fill = n))+scale_fill_viridis(option = 'mako')+labs(ti
   labs(fill = '# of plots')
 ggsave(here('figures', 'test_train.png'))
 
-# Save training set CIDs ----
-write.csv(data.frame(CID = train_CIDs), 
+# Set aside encoding training data ----
+enc_train <- sample(train_CIDs, size = (1/3)*n_train, replace = FALSE)
+
+# Save for reproducibility ----
+write.csv(data.frame(CID = train_CIDs,
+                     encode = train_CIDs %in% enc_train), 
           file = here('data', 'train_CIDs.csv'),
           row.names = FALSE)
