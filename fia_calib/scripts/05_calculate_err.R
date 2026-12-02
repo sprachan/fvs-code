@@ -165,6 +165,10 @@ trees_err <- fvs_trees_linked |>
          # matches FVS-IE self calibration procedure, see ie/dgdriv.f line 479
          ldds_err_raw = log(fia_dds)-log(fvs_dds),
          ldds_err = ldds_err_raw*(10/REM_INT),
+         fia_dbh_2_adj = ifelse(fia_dg == 0, fia_dbh_2+0.025, fia_dbh_2),
+         fia_dds_adj = rFVSIEtools::dob_to_dib(fvs_sp, fia_dbh_2_adj)^2-
+           rFVSIEtools::dob_to_dib(fvs_sp, fia_dbh_1)^2,
+         ldds_err_zadj = (10/REM_INT)*log(fia_dds_adj)-log(fvs_dds),
          died = HISTORY_2 != 1,
          broke = !is.na(HTTOPK_2),
          started_broken = !is.na(HTTOPK_1)) |>
