@@ -127,8 +127,51 @@ ggsave(here('figures', 'test_train.png'))
 # Set aside encoding training data ----
 enc_train <- sample(train_CIDs, size = (1/3)*n_train, replace = FALSE)
 
-# Save for reproducibility ----
+# Create df for RF fitting and save out for reproducibility ----
+# species with at least 1000 trees
+keep_sp <- c('Douglas-fir', 'lodgepole pine',
+             'subalpine fir', 'Grand fir',
+             'Engelmann spruce', 'western larch',
+             'ponderosa pine', 'western redcedar',
+             'western hemlock', 'mountain hemlock',
+             'whitebark pine')
+rf_data <- readRDS(file.path('data', 'sim_outputs', 'all_IE_uncalib_err.RDS')) |>
+  mutate(forest_type_grp = case_when(FOREST_TYPE_FIA >= 180 & FOREST_TYPE_FIA < 200 ~ 180,
+                                     FOREST_TYPE_FIA >= 200 & FOREST_TYPE_FIA < 220 ~ 200,
+                                     FOREST_TYPE_FIA >= 220 & FOREST_TYPE_FIA < 240 ~ 220,
+                                     FOREST_TYPE_FIA >= 240 & FOREST_TYPE_FIA < 260 ~ 240,
+                                     FOREST_TYPE_FIA >= 260 & FOREST_TYPE_FIA < 280 ~ 260,
+                                     FOREST_TYPE_FIA >= 280 & FOREST_TYPE_FIA < 300 ~ 280,
+                                     FOREST_TYPE_FIA >= 300 & FOREST_TYPE_FIA < 320 ~ 300,
+                                     FOREST_TYPE_FIA >= 320 & FOREST_TYPE_FIA < 340 ~ 320,
+                                     FOREST_TYPE_FIA >= 360 & FOREST_TYPE_FIA < 370 ~ 360,
+                                     FOREST_TYPE_FIA >= 700 & FOREST_TYPE_FIA < 800 ~ 700,
+                                     FOREST_TYPE_FIA >= 900 & FOREST_TYPE_FIA < 910 ~ 900,
+                                     FOREST_TYPE_FIA >= 960 & FOREST_TYPE_FIA < 970 ~ 960),
+         train = CID %in% train_CIDs,
+         enc = CID %in% enc_train)|>
+  # only keep live, large trees with non-zero FVS DDS growth
+  filter(calib_use, 
+         !is.infinite(ldds_err_zadj), 
+         fia_dbh_1 >= 5,
+         common_name %in% keep_sp) |> 
+  # summarize to stand-species level
+  group_by(CID, ASPECT, SLOPE, ELEVFT, PV_CODE, ECOREGION, LOCATION,
+           forest_type_grp, PHYSIO_REGION, LONGITUDE, LATITUDE,
+           dominant_sp, common_name, enc, train) |>
+  summarize(ldds_err = mean(ldds_err_zadj)) |>
+  ungroup() |>
+  mutate(n_sec = ifelse(substr(ECOREGION, 1, 1) == 'M', 5, 4),
+         ecosection = factor(substr(ECOREGION, 1, n_sec)),
+         dominant_sp = factor(dominant_sp),
+         sasp = sin(ASPECT*pi/180),
+         casp = cos(ASPECT*pi/180),
+         fs_region = (LOCATION-LOCATION %% 100)/100) |>
+  left_join(readxl::read_xlsx(file.path('raw_data', 'ecosections.xlsx'),
+                              sheet = 1)) 
+
 write.csv(data.frame(CID = train_CIDs,
                      encode = train_CIDs %in% enc_train), 
-          file = here('data', 'train_CIDs.csv'),
+          file = file.path('data', 'train_CIDs.csv'),
           row.names = FALSE)
+write.csv(rf_data, file = file.path('data', 'prepped_data.csv'), row.names = FALSE)
