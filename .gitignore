@@ -35,4 +35,7 @@ fia_calib/scripts/*.py
 fia_calib/scripts/bayes/
 fia_calib/.venv/
 fia_calib/*.keras
+R_FVS_terminal/
+temp/
+data/
 .positai
