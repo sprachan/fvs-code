@@ -23,8 +23,16 @@ fia_calib/data/raw_data/
 fia_calib/data/fvs_runFiles/
 fia_calib/data/sim_outputs/
 fia_calib/data/env_data/
-fia_calib/data/*.rds
+fia_calib/data/fvs_ready/
+fia_calib/data/*.csv
+fia_calib/data/fia_*.RDS
 fia_calib/model_outputs/
 fia_calib/figures/
 fia_calib/data/fvs_ready/*.rds
+fia_calib/fvs_kwd_files/
+fia_calib/scripts/*.html
+fia_calib/scripts/*.py
+fia_calib/scripts/bayes/
+fia_calib/.venv/
+fia_calib/*.keras
 .positai
