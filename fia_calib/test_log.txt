@@ -1,0 +1,8 @@
+Slurm tests/experiments
+
+SUCCESSFUL
+
+(1) hello_test.R and hello_test.sh: Run a "hello, world!" script that prints "hello, world!" to test_outputs/hello_out.txt and writes hello.txt to test_outputs. 
+(2) rf_test1.R and rf_test1.sh: Fit a random forest using ranger on a mini data set of 50 trees using a subset of 3 predictors (ELEVFT, common_name, and PHYSIO_REGION). Write the output random forest to test_outputs/mini_data_rf.RDS
+
+
