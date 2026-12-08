@@ -1,0 +1,9 @@
+         used (Mb) gc trigger (Mb) max used (Mb)
+Ncells 300331 16.1     707740 37.8   492727 26.4
+Vcells 521620  4.0    8388608 64.0  1973968 15.1
+data i/o   user  system elapsed 
+  0.023   0.000   0.028 
+Timing  1 tree run with full training data and  8 CPUs 
+Growing trees.. Progress: 100%. Estimated remaining time: 0 seconds.
+    user   system  elapsed 
+3120.552    0.333 3125.030 
